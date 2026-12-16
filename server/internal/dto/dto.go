@@ -204,6 +204,9 @@ type MediaStreamInfo struct {
 	IsDefault            bool `json:"IsDefault"`
 	IsExternal           bool `json:"IsExternal,omitempty"`
 	IsTextSubtitleStream bool `json:"IsTextSubtitleStream,omitempty"`
+	// Path / DeliveryUrl 只对外挂字幕有意义：Path 供服务端定位文件，DeliveryUrl 给客户端拼下载地址。
+	Path        string `json:"Path,omitempty"`
+	DeliveryURL string `json:"DeliveryUrl,omitempty"`
 }
 
 type PlaybackInfoRequest struct {

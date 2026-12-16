@@ -178,6 +178,8 @@ class _EmbyPcPlayerPageState extends State<EmbyPcPlayerPage>
   final ValueNotifier<int> _hoverPulse = ValueNotifier<int>(0);
   bool _stopReportQueued = false;
   bool _playerDisposed = false;
+  // 外挂字幕来自服务端 PlaybackInfo 的 MediaStreams，由 media_kit 按 URL 按需加载。
+  List<EmbyPcMediaStream> _externalSubtitles = const [];
   late final _ThumbnailPreviewController _thumbnailPreviewController;
   // 保持播放器音量控件状态引用稳定，让键盘调节也能唤起同一个音量浮层。
   final GlobalKey<_VolumeControlState> _volumeControlKey =
@@ -405,6 +407,8 @@ class _EmbyPcPlayerPageState extends State<EmbyPcPlayerPage>
               (!hasKnownDuration || start < widget.item.duration)
           ? start
           : null;
+      // 详情页条目已带 MediaStreams 时直接用；列表/工作台精简条目再补一次 PlaybackInfo。
+      final externalSubtitlesFuture = _loadExternalSubtitles();
       final media = Media(
         EmbyPcService.instance.streamUrl(
           widget.item.id,
@@ -433,9 +437,12 @@ class _EmbyPcPlayerPageState extends State<EmbyPcPlayerPage>
         (_) => _reportPlayback(EmbyPcPlaybackEvent.progress),
       );
       unawaited(_reportPlayback(EmbyPcPlaybackEvent.started));
+      final externalSubtitles = await externalSubtitlesFuture;
+      if (!mounted || _windowClosing) return;
       setState(() {
         _loading = false;
         _playerReady = true;
+        _externalSubtitles = externalSubtitles;
         _isPlaying = _player.state.playing;
         _position = _player.state.position;
         _duration = _player.state.duration;
@@ -450,6 +457,31 @@ class _EmbyPcPlayerPageState extends State<EmbyPcPlayerPage>
         });
       }
     }
+  }
+
+  Future<List<EmbyPcMediaStream>> _loadExternalSubtitles() async {
+    EmbyPcMediaSource? source;
+    for (final candidate in widget.item.mediaSources) {
+      if (candidate.id == _mediaSourceId) {
+        source = candidate;
+        break;
+      }
+    }
+    if (source == null || source.streams.isEmpty) {
+      try {
+        source = await EmbyPcService.instance.getMediaSourceInfo(
+          itemId: widget.item.id,
+          mediaSourceId: _mediaSourceId,
+        );
+      } catch (error) {
+        debugPrint('读取外挂字幕信息失败：$error');
+        return const [];
+      }
+    }
+    final streams = source?.streams ?? const <EmbyPcMediaStream>[];
+    return streams
+        .where((stream) => stream.type == 'Subtitle' && stream.isExternal)
+        .toList(growable: false);
   }
 
   Future<void> _loadBifPreview() async {
@@ -851,6 +883,9 @@ class _EmbyPcPlayerPageState extends State<EmbyPcPlayerPage>
                         // 让进度条、预览框在不同窗口比例下出现错位。
                         controls: (_) => _PlayerControls(
                           player: _player,
+                          itemId: widget.item.id,
+                          mediaSourceId: _mediaSourceId,
+                          externalSubtitles: _externalSubtitles,
                           position: _position,
                           duration: _duration,
                           isPlaying: _isPlaying,
@@ -1267,6 +1302,9 @@ class _ThumbnailPreviewController {
 
 class _PlayerControls extends StatefulWidget {
   final Player player;
+  final String itemId;
+  final String mediaSourceId;
+  final List<EmbyPcMediaStream> externalSubtitles;
   final Duration position;
   final Duration duration;
   final bool isPlaying;
@@ -1294,6 +1332,9 @@ class _PlayerControls extends StatefulWidget {
 
   const _PlayerControls({
     required this.player,
+    required this.itemId,
+    required this.mediaSourceId,
+    required this.externalSubtitles,
     required this.position,
     required this.duration,
     required this.isPlaying,
@@ -1856,15 +1897,18 @@ class _PlayerControlsState extends State<_PlayerControls> {
                                         Row(
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
-                                            // 音轨/字幕轨按容器实际提供的轨道动态出现。
+                                            // 音轨/字幕轨按容器轨道与扫描到的外挂字幕动态出现。
                                             if ((_tracks?.audio.length ?? 0) >
                                                 1)
                                               _buildAudioMenu(_tracks!.audio),
                                             if ((_tracks?.subtitle.length ??
-                                                    0) >
+                                                        0) +
+                                                    widget
+                                                        .externalSubtitles
+                                                        .length >
                                                 0)
                                               _buildSubtitleMenu(
-                                                _tracks!.subtitle,
+                                                _tracks?.subtitle ?? const [],
                                               ),
                                             _buildSpeedMenu(),
                                             // 使用简洁的调节图标区分画面模式菜单与旁边的全屏按钮。
@@ -2015,8 +2059,30 @@ class _PlayerControlsState extends State<_PlayerControls> {
     );
   }
 
+  // 外挂字幕统一加后缀，既与内嵌字幕区分，也避免与 mpv 加载后的轨道标题重名。
+  String _externalSubtitleLabel(EmbyPcMediaStream stream) {
+    final title = stream.title.trim();
+    final language = stream.language.trim();
+    final base = title.isNotEmpty
+        ? title
+        : (language.isNotEmpty ? language : '字幕');
+    final codec = stream.codec.trim();
+    final suffix = codec.isEmpty ? '外挂' : '外挂 ${codec.toUpperCase()}';
+    return '$base（$suffix）';
+  }
+
   Widget _buildSubtitleMenu(List<SubtitleTrack> tracks) {
-    final subtitlesOff = _currentTrack?.subtitle.id == 'no';
+    final external = widget.externalSubtitles;
+    final externalLabels = {
+      for (final stream in external) _externalSubtitleLabel(stream),
+    };
+    // mpv 加载外挂字幕后会把它也追加进 track-list，这里按标题过滤避免菜单重复。
+    final visibleTracks = tracks
+        .where((track) => !externalLabels.contains((track.title ?? '').trim()))
+        .toList();
+    final currentSubtitle = _currentTrack?.subtitle;
+    final subtitlesOff = currentSubtitle?.id == 'no';
+    final currentExternalTitle = (currentSubtitle?.title ?? '').trim();
     return PopupMenuButton<String>(
       tooltip: '字幕',
       color: const Color(0xFF202020),
@@ -2028,6 +2094,31 @@ class _PlayerControlsState extends State<_PlayerControls> {
       onSelected: (id) {
         if (id == 'no') {
           unawaited(player.setSubtitleTrack(SubtitleTrack.no()));
+          return;
+        }
+        if (id.startsWith('external:')) {
+          final index = int.tryParse(id.substring('external:'.length));
+          for (final stream in external) {
+            if (stream.index != index) continue;
+            final label = _externalSubtitleLabel(stream);
+            unawaited(
+              player.setSubtitleTrack(
+                SubtitleTrack.uri(
+                  EmbyPcService.instance.subtitleUrl(
+                    widget.itemId,
+                    mediaSourceId: widget.mediaSourceId,
+                    index: stream.index,
+                    format: stream.codec,
+                  ),
+                  title: label,
+                  language: stream.language.trim().isEmpty
+                      ? null
+                      : stream.language.trim(),
+                ),
+              ),
+            );
+            return;
+          }
           return;
         }
         for (final track in tracks) {
@@ -2043,11 +2134,17 @@ class _PlayerControlsState extends State<_PlayerControls> {
           label: '关闭字幕',
           selected: subtitlesOff,
         ),
-        for (final track in tracks)
+        for (final track in visibleTracks)
           _playerMenuItem<String>(
             value: track.id,
             label: _trackLabel(track.id, track.title, track.language),
-            selected: track.id == _currentTrack?.subtitle.id,
+            selected: track.id == currentSubtitle?.id,
+          ),
+        for (final stream in external)
+          _playerMenuItem<String>(
+            value: 'external:${stream.index}',
+            label: _externalSubtitleLabel(stream),
+            selected: currentExternalTitle == _externalSubtitleLabel(stream),
           ),
       ],
     );

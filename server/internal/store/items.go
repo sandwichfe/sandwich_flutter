@@ -649,6 +649,23 @@ func (s *Store) ItemSource(ctx context.Context, itemID string) (ItemSource, erro
 	return source, err
 }
 
+// ItemMediaStreams 读取条目的媒体流列表，供字幕下载接口校验外挂字幕序号与路径。
+func (s *Store) ItemMediaStreams(ctx context.Context, itemID string) ([]dto.MediaStreamInfo, error) {
+	var raw string
+	err := s.db.QueryRowContext(ctx, `SELECT media_streams FROM items WHERE id = ?`, itemID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	var streams []dto.MediaStreamInfo
+	if err := json.Unmarshal([]byte(raw), &streams); err != nil {
+		return nil, fmt.Errorf("解析媒体流失败: %w", err)
+	}
+	return streams, nil
+}
+
 // ReplaceImageTag 无条件写入图片标记：一个槽位只有一张图，
 // 换图后标记必须同步变化，否则客户端会一直命中旧缓存。
 // 背景图固定替换第 0 张，其余序号的标记保留。
@@ -835,6 +852,19 @@ func (item *Item) ToMediaSource() dto.MediaSourceInfo {
 	if ext := pathExt(item.Path); ext != "" {
 		name = item.Name + " - " + strings.ToUpper(strings.TrimPrefix(ext, "."))
 	}
+	streams := make([]dto.MediaStreamInfo, len(item.MediaStreams))
+	copy(streams, item.MediaStreams)
+	for i := range streams {
+		if !streams[i].IsExternal || !strings.EqualFold(streams[i].Type, "Subtitle") {
+			continue
+		}
+		format := strings.ToLower(streams[i].Codec)
+		if format == "" {
+			format = "srt"
+		}
+		streams[i].DeliveryURL = fmt.Sprintf("/emby/Videos/%s/%s/Subtitles/%d/Stream.%s",
+			item.ID, item.ID, streams[i].Index, format)
+	}
 	return dto.MediaSourceInfo{
 		ID:                   item.ID,
 		Name:                 name,
@@ -850,7 +880,7 @@ func (item *Item) ToMediaSource() dto.MediaSourceInfo {
 		SupportsDirectPlay:   true,
 		SupportsDirectStream: true,
 		SupportsTranscoding:  false,
-		MediaStreams:         item.MediaStreams,
+		MediaStreams:         streams,
 	}
 }
 

@@ -181,6 +181,8 @@ func (s *Server) routes() {
 	// 播放
 	s.mux.HandleFunc("POST /emby/Items/{itemId}/PlaybackInfo", s.handlePlaybackInfo)
 	s.mux.HandleFunc("GET /emby/Videos/{itemId}/stream", s.handleStream)
+	s.mux.HandleFunc("GET /emby/Videos/{itemId}/{mediaSourceId}/Subtitles/{index}/{file}", s.handleSubtitle)
+	s.mux.HandleFunc("GET /emby/Videos/{itemId}/Subtitles/{index}/{file}", s.handleSubtitle)
 	s.mux.HandleFunc("GET /emby/Videos/{itemId}/index.bif", s.handleBif)
 	s.mux.HandleFunc("POST /emby/Sessions/Playing", s.handleSessionStarted)
 	s.mux.HandleFunc("POST /emby/Sessions/Playing/Progress", s.handleSessionProgress)

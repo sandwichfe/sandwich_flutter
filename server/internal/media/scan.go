@@ -219,6 +219,8 @@ type dirSnapshot struct {
 	// extraFanart 来自 extrafanart / <视频名>-extrafanart 子目录，
 	// 小写目录名 → 按自然序排好的图片路径。
 	extraFanart map[string][]string
+	// subtitles 是同目录下所有字幕文件的完整路径，按视频名匹配外挂字幕。
+	subtitles []string
 }
 
 // extraFanartFor 取该视频对应的 extrafanart 图片：同目录多部片时优先
@@ -288,6 +290,7 @@ func (s *Scanner) snapshotDir(dir string) *dirSnapshot {
 		actors:       readActorIndex(dir),
 		actorFanarts: readActorFanartIndex(dir),
 		extraFanart:  readExtraFanartIndex(dir),
+		subtitles:    readSubtitleFiles(dir),
 	}
 
 	s.dirMu.Lock()
@@ -490,10 +493,12 @@ func (s *Scanner) buildItem(ctx context.Context, libraryID, root, path string, l
 	if err != nil {
 		return nil, false, err
 	}
-	// extrafanart 子目录里的图同样算片源的一部分：把它的内容摘要并进指纹，
-	// 后加或删掉艺术图都会让指纹变化，重新扫描即可触发一次图片导入。
-	fingerprint := artworkFingerprint(info,
-		s.snapshotDir(filepath.Dir(path)).extraFanartFor(filepath.Base(path)))
+	// extrafanart 子目录里的图与外挂字幕都算片源的一部分：把内容摘要并进指纹，
+	// 后加、修改或删掉艺术图/字幕都会让指纹变化，重新扫描即可触发一次重新导入。
+	snapshot := s.snapshotDir(filepath.Dir(path))
+	subtitles := snapshot.subtitlesFor(filepath.Base(path))
+	fingerprint := artworkFingerprint(info, snapshot.extraFanartFor(filepath.Base(path))) +
+		subtitleFingerprint(subtitles)
 
 	// NFO 只是一个很小的文件，解析很便宜，但它决定条目 ID，
 	// 所以必须在探测前完成；解析失败时退回按路径派生 ID。
@@ -554,6 +559,7 @@ func (s *Scanner) buildItem(ctx context.Context, libraryID, root, path string, l
 	if err != nil {
 		return nil, false, err
 	}
+	probe.Streams = append(probe.Streams, buildExternalSubtitleStreams(subtitles, probe.Streams)...)
 
 	titleSource := fileName
 	if isPart {
@@ -676,6 +682,26 @@ func fileFingerprint(info os.FileInfo) string {
 // 片源体积/修改时间 + extrafanart 目录摘要。扫描与测试共用这一份，避免两处拼法不一致。
 func artworkFingerprint(info os.FileInfo, extraFanart []string) string {
 	return fileFingerprint(info) + extraFanartFingerprint(extraFanart)
+}
+
+// subtitleFingerprint 把同目录外挂字幕摘要成指纹的一段：无字幕时返回空串，
+// 老库（只存视频+艺术图指纹）首次扫描到字幕时会变化并触发重新入库。
+func subtitleFingerprint(files []SubtitleFile) string {
+	if len(files) == 0 {
+		return ""
+	}
+	var sum int64
+	var names strings.Builder
+	for _, file := range files {
+		info, err := os.Stat(file.Path)
+		if err != nil {
+			continue
+		}
+		sum += info.Size() + info.ModTime().UnixNano()
+		names.WriteString(filepath.Base(file.Path))
+		names.WriteByte('|')
+	}
+	return fmt.Sprintf(":sub=%d:%d:%s", len(files), sum, names.String())
 }
 
 // extraFanartFingerprint 把 extrafanart 目录的内容摘要成指纹的一段。

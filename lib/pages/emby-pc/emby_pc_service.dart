@@ -1122,6 +1122,22 @@ class EmbyPcService {
           'mediaSourceId': mediaSourceId,
       }).toString();
 
+  // 外挂字幕地址：按 PlaybackInfo 返回的外挂字幕流序号下载，鉴权方式与视频流一致用 query token。
+  String subtitleUrl(
+    String itemId, {
+    required int index,
+    String format = 'srt',
+    String? mediaSourceId,
+  }) {
+    final sourceId = mediaSourceId != null && mediaSourceId.isNotEmpty
+        ? mediaSourceId
+        : itemId;
+    final ext = format.trim().isEmpty ? 'srt' : format.trim().toLowerCase();
+    return _uri('/emby/Videos/$itemId/$sourceId/Subtitles/$index/Stream.$ext', {
+      'api_key': accessToken,
+    }).toString();
+  }
+
   // Emby 预先生成的 BIF 文件包含进度条缩略图，加载失败时由播放器降级为普通进度条。
   Future<Uint8List?> getBifPreview(String itemId, {int width = 320}) async {
     try {

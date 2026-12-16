@@ -411,6 +411,10 @@ class EmbyPcMediaStream {
   final String title;
   final String codec;
   final String language;
+  // 流序号：外挂字幕下载地址按它定位，内嵌流也保留原值。
+  final int index;
+  final bool isExternal;
+  final bool isTextSubtitleStream;
 
   // 保留 Emby 返回的流详情字段，供视频与音频信息卡片逐项展示。
   final String codecTag;
@@ -439,6 +443,9 @@ class EmbyPcMediaStream {
     required this.title,
     required this.codec,
     required this.language,
+    this.index = 0,
+    this.isExternal = false,
+    this.isTextSubtitleStream = false,
     this.codecTag = '',
     this.profile = '',
     this.level,
@@ -469,6 +476,9 @@ class EmbyPcMediaStream {
             : _text(json['Title']),
         codec: _text(json['Codec']),
         language: _text(json['Language']),
+        index: _integer(json['Index']),
+        isExternal: json['IsExternal'] == true,
+        isTextSubtitleStream: json['IsTextSubtitleStream'] == true,
         codecTag: _text(json['CodecTag']),
         profile: _text(json['Profile']),
         level: _integerOrNull(json['Level']),

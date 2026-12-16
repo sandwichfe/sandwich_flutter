@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"embyx/internal/dto"
@@ -79,6 +80,65 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Accept-Ranges", "bytes")
 
 	http.ServeContent(w, r, filepath.Base(source.Path), stat.ModTime(), file)
+}
+
+// handleSubtitle 返回扫描入库的外挂字幕文件内容。
+// 只按条目已登记的「IsExternal 字幕流」序号查路径，不接受客户端传任意路径。
+func (s *Server) handleSubtitle(w http.ResponseWriter, r *http.Request) {
+	itemID := r.PathValue("itemId")
+	index, err := strconv.Atoi(r.PathValue("index"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "字幕不存在")
+		return
+	}
+	streams, err := s.store.ItemMediaStreams(r.Context(), itemID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "字幕不存在")
+		return
+	}
+	var target *dto.MediaStreamInfo
+	for i := range streams {
+		stream := &streams[i]
+		if !stream.IsExternal || !strings.EqualFold(stream.Type, "Subtitle") {
+			continue
+		}
+		if stream.Index == index {
+			target = stream
+			break
+		}
+	}
+	if target == nil || target.Path == "" {
+		writeError(w, http.StatusNotFound, "字幕不存在")
+		return
+	}
+
+	file, err := os.Open(target.Path)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "字幕文件不可读")
+		return
+	}
+	defer file.Close()
+	stat, err := file.Stat()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取字幕文件信息失败")
+		return
+	}
+
+	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(target.Path), "."))
+	if mime, ok := subtitleMimeTypes[ext]; ok {
+		w.Header().Set("Content-Type", mime)
+	} else {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
+	w.Header().Set("Cache-Control", "no-cache")
+	http.ServeContent(w, r, filepath.Base(target.Path), stat.ModTime(), file)
+}
+
+var subtitleMimeTypes = map[string]string{
+	"srt": "application/x-subrip; charset=utf-8",
+	"ass": "text/x-ssa; charset=utf-8",
+	"ssa": "text/x-ssa; charset=utf-8",
+	"vtt": "text/vtt; charset=utf-8",
 }
 
 func (s *Server) handleBif(w http.ResponseWriter, r *http.Request) {
