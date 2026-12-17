@@ -1907,59 +1907,95 @@ class _PlayerControlsState extends State<_PlayerControls> {
                                           onPressed: onTogglePlay,
                                         ),
                                         SizedBox(width: compact ? 10 : 12),
-                                        // 时间区域独占剩余空间，右侧操作区因此始终贴住窗口右边。
-                                        Expanded(child: timeTextWidget),
+                                        // 时间区域独占剩余空间，右侧操作区因此始终贴住窗口右边；
+                                        // 窄屏下用 FittedBox 等比缩小，长时长不会把时间文本撑出右溢出。
+                                        Expanded(
+                                          child: Padding(
+                                            padding: EdgeInsets.only(
+                                              right: compact ? 4 : 8,
+                                            ),
+                                            child: Align(
+                                              alignment: Alignment.centerLeft,
+                                              child: FittedBox(
+                                                fit: BoxFit.scaleDown,
+                                                alignment: Alignment.centerLeft,
+                                                child: timeTextWidget,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
                                         // 右侧操作区保持贴右；竖向音量层不参与控制栏宽度分配。
                                         Row(
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
                                             // 字幕轨/音轨按容器轨道与扫描到的外挂字幕动态出现，字幕在前。
                                             if ((_tracks?.subtitle.length ??
-                                                        0) +
+                                                       0) +
                                                     widget
                                                         .externalSubtitles
                                                         .length >
                                                 0)
-                                              _buildSubtitleMenu(
-                                                _tracks?.subtitle ?? const [],
+                                              _menuSlot(
+                                                compact: compact,
+                                                child: _buildSubtitleMenu(
+                                                  _tracks?.subtitle ?? const [],
+                                                  compact: compact,
+                                                ),
                                               ),
                                             if ((_tracks?.audio.length ?? 0) >
                                                 1)
-                                              _buildAudioMenu(_tracks!.audio),
-                                            _buildSpeedMenu(),
-                                            // 使用简洁的调节图标区分画面模式菜单与旁边的全屏按钮。
-                                            PopupMenuButton<BoxFit>(
-                                              tooltip:
-                                                  '画面模式：${_videoFitLabel(videoFit)}',
-                                              color: const Color(0xFF202020),
-                                              iconSize: 20,
-                                              icon: const Icon(
-                                                Icons.tune_rounded,
-                                                color: Colors.white,
+                                              _menuSlot(
+                                                compact: compact,
+                                                child: _buildAudioMenu(
+                                                  _tracks!.audio,
+                                                  compact: compact,
+                                                ),
                                               ),
-                                              onOpened:
-                                                  _handleVideoFitMenuOpened,
-                                              onCanceled:
-                                                  _handleVideoFitMenuCanceled,
-                                              onSelected:
-                                                  _handleVideoFitSelected,
-                                              itemBuilder: (context) => [
-                                                _videoFitMenuItem(
-                                                  fit: BoxFit.contain,
-                                                  label: '适应屏幕',
-                                                  description: '完整显示，不裁剪',
+                                            _menuSlot(
+                                              compact: compact,
+                                              child: _buildSpeedMenu(
+                                                compact: compact,
+                                              ),
+                                            ),
+                                            // 使用简洁的调节图标区分画面模式菜单与旁边的全屏按钮。
+                                            _menuSlot(
+                                              compact: compact,
+                                              child: PopupMenuButton<BoxFit>(
+                                                tooltip:
+                                                    '画面模式：${_videoFitLabel(videoFit)}',
+                                                color: const Color(0xFF202020),
+                                                padding: compact
+                                                    ? EdgeInsets.zero
+                                                    : const EdgeInsets.all(8),
+                                                iconSize: compact ? 18 : 20,
+                                                icon: const Icon(
+                                                  Icons.tune_rounded,
+                                                  color: Colors.white,
                                                 ),
-                                                _videoFitMenuItem(
-                                                  fit: BoxFit.cover,
-                                                  label: '铺满屏幕',
-                                                  description: '等比铺满，可能裁剪',
-                                                ),
-                                                _videoFitMenuItem(
-                                                  fit: BoxFit.fill,
-                                                  label: '拉伸铺满',
-                                                  description: '填满画面，可能变形',
-                                                ),
-                                              ],
+                                                onOpened:
+                                                    _handleVideoFitMenuOpened,
+                                                onCanceled:
+                                                    _handleVideoFitMenuCanceled,
+                                                onSelected:
+                                                    _handleVideoFitSelected,
+                                                itemBuilder: (context) => [
+                                                  _videoFitMenuItem(
+                                                    fit: BoxFit.contain,
+                                                    label: '适应屏幕',
+                                                    description: '完整显示，不裁剪',
+                                                  ),
+                                                  _videoFitMenuItem(
+                                                    fit: BoxFit.cover,
+                                                    label: '铺满屏幕',
+                                                    description: '等比铺满，可能裁剪',
+                                                  ),
+                                                  _videoFitMenuItem(
+                                                    fit: BoxFit.fill,
+                                                    label: '拉伸铺满',
+                                                    description: '填满画面，可能变形',
+                                                  ),
+                                                ],
+                                              ),
                                             ),
                                             _VolumeControl(
                                               key: volumeControlKey,
@@ -2012,6 +2048,10 @@ class _PlayerControlsState extends State<_PlayerControls> {
 
   // ---- 倍速与轨道切换（S5.7）----
 
+  // 窄屏下把右侧菜单压进固定槽位并去掉内边距，给时间文本多留出宽度。
+  Widget _menuSlot({required bool compact, required Widget child}) =>
+      compact ? SizedBox(width: 32, height: 36, child: child) : child;
+
   String _formatRate(double rate) {
     final text = rate == rate.roundToDouble()
         ? rate.toStringAsFixed(0)
@@ -2031,12 +2071,13 @@ class _PlayerControlsState extends State<_PlayerControls> {
     return id;
   }
 
-  Widget _buildSpeedMenu() {
+  Widget _buildSpeedMenu({required bool compact}) {
     const rates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
     return PopupMenuButton<double>(
       tooltip: '倍速 ${_formatRate(speed)}',
       color: const Color(0xFF202020),
-      iconSize: 20,
+      padding: compact ? EdgeInsets.zero : const EdgeInsets.all(8),
+      iconSize: compact ? 18 : 20,
       icon: const Icon(Icons.speed_rounded, color: Colors.white),
       onSelected: (rate) => widget.onSpeedChanged(rate),
       itemBuilder: (context) => [
@@ -2050,12 +2091,13 @@ class _PlayerControlsState extends State<_PlayerControls> {
     );
   }
 
-  Widget _buildAudioMenu(List<AudioTrack> tracks) {
+  Widget _buildAudioMenu(List<AudioTrack> tracks, {required bool compact}) {
     return PopupMenuButton<String>(
       tooltip: '音轨',
       color: const Color(0xFF202020),
       constraints: _playerMenuConstraints(),
-      iconSize: 20,
+      padding: compact ? EdgeInsets.zero : const EdgeInsets.all(8),
+      iconSize: compact ? 18 : 20,
       icon: const Icon(Icons.audiotrack_rounded, color: Colors.white),
       onSelected: (id) {
         for (final track in tracks) {
@@ -2088,7 +2130,7 @@ class _PlayerControlsState extends State<_PlayerControls> {
     return '$base（$suffix）';
   }
 
-  Widget _buildSubtitleMenu(List<SubtitleTrack> tracks) {
+  Widget _buildSubtitleMenu(List<SubtitleTrack> tracks, {required bool compact}) {
     final external = widget.externalSubtitles;
     final externalLabels = {
       for (final stream in external) _externalSubtitleLabel(stream),
@@ -2104,7 +2146,8 @@ class _PlayerControlsState extends State<_PlayerControls> {
       tooltip: '字幕',
       color: const Color(0xFF202020),
       constraints: _playerMenuConstraints(),
-      iconSize: 20,
+      padding: compact ? EdgeInsets.zero : const EdgeInsets.all(8),
+      iconSize: compact ? 18 : 20,
       icon: Icon(
         subtitlesOff ? Icons.subtitles_off_rounded : Icons.subtitles_rounded,
         color: Colors.white,
@@ -2681,7 +2724,13 @@ class _VolumeControlState extends State<_VolumeControl> {
           label: widget.muted ? '取消静音' : '静音',
           child: IconButton(
             color: Colors.white,
+            padding: EdgeInsets.zero,
             visualDensity: VisualDensity.compact,
+            constraints: BoxConstraints.tightFor(
+              width: widget.compact ? 32 : 40,
+              height: widget.compact ? 36 : 40,
+            ),
+            iconSize: widget.compact ? 20 : 24,
             onPressed: widget.onToggleMute,
             icon: Icon(_volumeIcon),
           ),
