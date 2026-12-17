@@ -666,6 +666,42 @@ func (s *Store) ItemMediaStreams(ctx context.Context, itemID string) ([]dto.Medi
 	return streams, nil
 }
 
+// 条目刷新外挂字幕时需要的字段：源文件路径、旧指纹与现有媒体流。
+type ItemSubtitleRefresh struct {
+	Path         string
+	Fingerprint  string
+	MediaStreams []dto.MediaStreamInfo
+}
+
+// ItemForSubtitleRefresh 读取刷新外挂字幕所需的条目信息。
+func (s *Store) ItemForSubtitleRefresh(ctx context.Context, itemID string) (ItemSubtitleRefresh, error) {
+	var (
+		info ItemSubtitleRefresh
+		raw  string
+	)
+	err := s.db.QueryRowContext(ctx,
+		`SELECT path, fingerprint, media_streams FROM items WHERE id = ?`, itemID,
+	).Scan(&info.Path, &info.Fingerprint, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ItemSubtitleRefresh{}, ErrNotFound
+	}
+	if err != nil {
+		return ItemSubtitleRefresh{}, err
+	}
+	info.MediaStreams = parseMediaStreams(raw)
+	return info, nil
+}
+
+// UpdateItemSubtitles 写回重新读取外挂字幕后重建的媒体流与指纹。
+func (s *Store) UpdateItemSubtitles(ctx context.Context, itemID string, streams []dto.MediaStreamInfo, fingerprint string) error {
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE items SET media_streams = ?, fingerprint = ? WHERE id = ?`,
+		marshalJSON(streams), fingerprint, itemID); err != nil {
+		return fmt.Errorf("更新条目字幕失败: %w", err)
+	}
+	return nil
+}
+
 // ReplaceImageTag 无条件写入图片标记：一个槽位只有一张图，
 // 换图后标记必须同步变化，否则客户端会一直命中旧缓存。
 // 背景图固定替换第 0 张，其余序号的标记保留。

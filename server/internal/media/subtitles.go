@@ -1,6 +1,8 @@
 package media
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -8,6 +10,9 @@ import (
 
 	"embyx/internal/dto"
 )
+
+// ErrNoSourceFile 表示条目没有本地源文件（演员、合集等），没有字幕可刷新。
+var ErrNoSourceFile = errors.New("条目没有本地源文件")
 
 // 支持的外挂文本字幕扩展名。图形字幕（PGS / VobSub）无法直接按文本挂载，不在此列。
 var subtitleExtensions = map[string]bool{
@@ -202,4 +207,44 @@ func buildExternalSubtitleStreams(files []SubtitleFile, existing []dto.MediaStre
 		})
 	}
 	return streams
+}
+
+// RefreshItemSubtitles 重新读取条目同目录的外挂字幕并写回媒体流，返回匹配到的字幕文件数。
+// 只替换外挂字幕流，内嵌流与其它字段保持原样；指纹只更新字幕段，
+// 后续全库扫描看到一致指纹就不会再对这个条目重复 ffprobe。
+func (s *Scanner) RefreshItemSubtitles(ctx context.Context, itemID string) (int, error) {
+	item, err := s.store.ItemForSubtitleRefresh(ctx, itemID)
+	if err != nil {
+		return 0, err
+	}
+	path := strings.TrimSpace(item.Path)
+	if path == "" {
+		return 0, ErrNoSourceFile
+	}
+	files := (&dirSnapshot{subtitles: readSubtitleFiles(filepath.Dir(path))}).
+		subtitlesFor(filepath.Base(path))
+
+	// 先剔除上次扫描写入的外挂字幕流，再按当前文件重建，避免旧字幕残留与序号叠加。
+	embedded := make([]dto.MediaStreamInfo, 0, len(item.MediaStreams))
+	for _, stream := range item.MediaStreams {
+		if stream.IsExternal && strings.EqualFold(stream.Type, "Subtitle") {
+			continue
+		}
+		embedded = append(embedded, stream)
+	}
+	streams := append(embedded, buildExternalSubtitleStreams(files, embedded)...)
+
+	fingerprint := stripSubtitleFingerprint(item.Fingerprint) + subtitleFingerprint(files)
+	if err := s.store.UpdateItemSubtitles(ctx, itemID, streams, fingerprint); err != nil {
+		return 0, err
+	}
+	return len(files), nil
+}
+
+// stripSubtitleFingerprint 去掉指纹末尾的字幕摘要段，保留片源与艺术图段。
+func stripSubtitleFingerprint(fingerprint string) string {
+	if idx := strings.LastIndex(fingerprint, ":sub="); idx >= 0 {
+		return fingerprint[:idx]
+	}
+	return fingerprint
 }

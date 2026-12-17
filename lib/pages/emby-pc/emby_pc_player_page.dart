@@ -1587,9 +1587,25 @@ class _PlayerControlsState extends State<_PlayerControls> {
                 : null,
           ),
           const SizedBox(width: 10),
-          Text(label, style: const TextStyle(color: Colors.white)),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white),
+            ),
+          ),
         ],
       ),
+    );
+  }
+
+  // 播放器菜单允许比默认 280 更宽，长字幕/音轨标题无需过早截断；窄屏下不超出屏幕。
+  BoxConstraints _playerMenuConstraints() {
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    return BoxConstraints(
+      minWidth: 112,
+      maxWidth: screenWidth.clamp(112, 360).toDouble(),
     );
   }
 
@@ -1897,10 +1913,7 @@ class _PlayerControlsState extends State<_PlayerControls> {
                                         Row(
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
-                                            // 音轨/字幕轨按容器轨道与扫描到的外挂字幕动态出现。
-                                            if ((_tracks?.audio.length ?? 0) >
-                                                1)
-                                              _buildAudioMenu(_tracks!.audio),
+                                            // 字幕轨/音轨按容器轨道与扫描到的外挂字幕动态出现，字幕在前。
                                             if ((_tracks?.subtitle.length ??
                                                         0) +
                                                     widget
@@ -1910,6 +1923,9 @@ class _PlayerControlsState extends State<_PlayerControls> {
                                               _buildSubtitleMenu(
                                                 _tracks?.subtitle ?? const [],
                                               ),
+                                            if ((_tracks?.audio.length ?? 0) >
+                                                1)
+                                              _buildAudioMenu(_tracks!.audio),
                                             _buildSpeedMenu(),
                                             // 使用简洁的调节图标区分画面模式菜单与旁边的全屏按钮。
                                             PopupMenuButton<BoxFit>(
@@ -2038,6 +2054,7 @@ class _PlayerControlsState extends State<_PlayerControls> {
     return PopupMenuButton<String>(
       tooltip: '音轨',
       color: const Color(0xFF202020),
+      constraints: _playerMenuConstraints(),
       iconSize: 20,
       icon: const Icon(Icons.audiotrack_rounded, color: Colors.white),
       onSelected: (id) {
@@ -2086,6 +2103,7 @@ class _PlayerControlsState extends State<_PlayerControls> {
     return PopupMenuButton<String>(
       tooltip: '字幕',
       color: const Color(0xFF202020),
+      constraints: _playerMenuConstraints(),
       iconSize: 20,
       icon: Icon(
         subtitlesOff ? Icons.subtitles_off_rounded : Icons.subtitles_rounded,

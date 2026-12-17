@@ -3,12 +3,14 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"strings"
 
 	"embyx/internal/dto"
+	"embyx/internal/media"
 	"embyx/internal/store"
 )
 
@@ -287,7 +289,7 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
 	writeNoContent(w)
 }
 
-// handleRefreshItem 当 id 是媒体库时触发该库扫描，否则保留元数据刷新占位。
+// handleRefreshItem 当 id 是媒体库时触发该库扫描；条目则重新读取同目录外挂字幕并写回媒体流。
 func (s *Server) handleRefreshItem(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdmin(w, r) {
 		return
@@ -303,7 +305,26 @@ func (s *Server) handleRefreshItem(w http.ResponseWriter, r *http.Request) {
 	log.Printf("收到元数据刷新请求 item=%s mode=%s",
 		itemID, r.URL.Query().Get("MetadataRefreshMode"))
 	// TODO: NFO 重新解析后在这里下发任务。
-	writeNoContent(w)
+	// 演员等非视频条目没有本地源文件，保持占位行为直接返回。
+	if s.scanner == nil {
+		writeNoContent(w)
+		return
+	}
+	count, err := s.scanner.RefreshItemSubtitles(r.Context(), itemID)
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, media.ErrNoSourceFile) {
+		writeNoContent(w)
+		return
+	}
+	if err != nil {
+		log.Printf("重新读取条目字幕失败 item=%s: %v", itemID, err)
+		writeError(w, http.StatusInternalServerError, "重新读取字幕失败")
+		return
+	}
+	if count == 0 {
+		writeText(w, http.StatusOK, "未找到外挂字幕文件")
+		return
+	}
+	writeText(w, http.StatusOK, fmt.Sprintf("已重新读取 %d 个外挂字幕", count))
 }
 
 // handleSetPlayed 对应 Emby 的 PlayedItems 资源：POST 标记已看，DELETE 标记未看。

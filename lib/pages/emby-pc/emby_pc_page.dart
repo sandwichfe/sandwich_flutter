@@ -703,7 +703,8 @@ class _EmbyPcWorkspaceState extends State<EmbyPcWorkspace>
       if (mounted) {
         _showWorkspaceMessage(response.isEmpty ? '元数据刷新请求已提交' : response);
       }
-      return false;
+      // 服务端同时重新读取了外挂字幕，返回 true 让详情页静默重取媒体流。
+      return true;
     } catch (error) {
       if (mounted) {
         _showWorkspaceMessage(error.toString(), type: EmbyPcToastType.error);
